@@ -1,0 +1,8 @@
+{
+  "name": "Axiom",
+  "description": "An AI problem-solving workspace engineered for deep logical reasoning, deterministic tool verification, and real-time web grounding.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
