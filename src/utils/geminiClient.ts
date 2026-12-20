@@ -7,7 +7,7 @@ import type {
 } from '../types';
 import { loadApiKey } from './storage';
 
-const MODEL_PRIMARY = 'gemini-helium';
+const MODEL_PRIMARY = 'gemini-2.5-flash';
 const MODEL_FAST_FALLBACK = 'gemini-3.5-flash-lite';
 const MODEL_IMAGE = 'gemini-3.1-flash-lite-image';
 const MODEL_TRANSCRIBE = 'gemini-3.5-transcribe';
@@ -18,7 +18,9 @@ const MODEL_VIDEO = 'gemini-omni-1.2-flash';
 
 export class MissingApiKeyError extends Error {
   constructor() {
-    super('Axionyx AI is temporarily unavailable. Please try again later.');
+    super(
+      'Missing GEMINI_API_KEY: process.env.GEMINI_API_KEY is empty or not injected in this build.'
+    );
     this.name = 'MissingApiKeyError';
   }
 }
@@ -71,16 +73,29 @@ function concatUint8Arrays(chunks: Uint8Array[]): Uint8Array {
 
 export function extractReadableError(err: unknown): string {
   if (err instanceof Error) {
-    const raw = err.message || '';
+    return err.message || err.name || 'Unexpected error';
+  }
+  if (typeof err === 'object' && err !== null) {
     try {
-      const parsed = JSON.parse(raw) as { error?: { message?: string } };
-      if (parsed?.error?.message) return parsed.error.message;
+      return JSON.stringify(err);
     } catch {
-      // Plain text message
+      return String(err);
     }
-    return raw;
   }
   return String(err || 'Unexpected error');
+}
+
+function extractStatusCode(err: unknown, raw: string): number {
+  if (typeof err === 'object' && err !== null) {
+    const status = (err as { status?: unknown }).status;
+    if (typeof status === 'number' && Number.isFinite(status)) return status;
+  }
+  if (raw.includes('401') || /unauthenticated|api_key_invalid|invalid api key/i.test(raw)) return 401;
+  if (raw.includes('403') || /permission_denied/i.test(raw)) return 403;
+  if (raw.includes('404') || /not_found/i.test(raw)) return 404;
+  if (raw.includes('429') || /resource_exhausted|quota/i.test(raw)) return 429;
+  if (raw.includes('503')) return 503;
+  return 500;
 }
 
 export function formatFriendlyApiError(err: unknown): {
@@ -91,44 +106,8 @@ export function formatFriendlyApiError(err: unknown): {
     return { status: 401, message: err.message };
   }
   const raw = extractReadableError(err);
-  const lower = raw.toLowerCase();
-
-  if (
-    lower.includes('api_key_invalid') ||
-    lower.includes('api key not valid') ||
-    lower.includes('invalid api key') ||
-    lower.includes('401')
-  ) {
-    return {
-      status: 400,
-      message: 'Axionyx AI is temporarily unavailable. Please try again later.',
-    };
-  }
-  if (lower.includes('permission_denied') || lower.includes('403')) {
-    return {
-      status: 403,
-      message: 'This feature is temporarily unavailable. Please try again later.',
-    };
-  }
-  if (lower.includes('resource_exhausted') || lower.includes('quota') || lower.includes('429')) {
-    return {
-      status: 429,
-      message: 'Axionyx AI is busy right now. Please retry in a moment.',
-    };
-  }
-  if (lower.includes('not_found') || lower.includes('404')) {
-    return {
-      status: 404,
-      message: `Model not available (${raw}). Please try again later.`,
-    };
-  }
-  if (lower.includes('failed to fetch') || lower.includes('network')) {
-    return {
-      status: 0,
-      message: 'Network error. Please check your internet connection and try again.',
-    };
-  }
-  return { status: 500, message: raw || 'Something went wrong. Please try again.' };
+  const status = extractStatusCode(err, raw);
+  return { status, message: raw || 'Unknown error from Google API.' };
 }
 
 function resolveResponseLengthMode(
@@ -494,49 +473,42 @@ export async function streamChatDirect(options: {
 
   const systemInstruction = buildSystemInstruction(false, effectiveLength);
 
-  type ContentBlock =
-    | { type: 'text'; text: string }
-    | { type: 'image'; mime_type: string; data: string }
-    | { type: 'document'; mime_type: string; data: string };
+  type GenAiPart =
+    | { text: string }
+    | { inlineData: { mimeType: string; data: string } };
 
-  const currentParts: ContentBlock[] = [];
+  const currentParts: GenAiPart[] = [];
   for (const att of attachments) {
     if (att.textContent) {
       currentParts.push({
-        type: 'text',
         text: `File "${att.name}":\n\`\`\`\n${att.textContent.slice(0, 60000)}\n\`\`\``,
       });
-    } else if (att.dataBase64 && att.mimeType.startsWith('image/')) {
+    } else if (
+      att.dataBase64 &&
+      (att.mimeType.startsWith('image/') || att.mimeType === 'application/pdf')
+    ) {
       currentParts.push({
-        type: 'image',
-        mime_type: att.mimeType,
-        data: att.dataBase64,
-      });
-    } else if (att.dataBase64 && att.mimeType === 'application/pdf') {
-      currentParts.push({
-        type: 'document',
-        mime_type: att.mimeType,
-        data: att.dataBase64,
+        inlineData: {
+          mimeType: att.mimeType,
+          data: att.dataBase64,
+        },
       });
     }
   }
   currentParts.push({
-    type: 'text',
     text: message || 'Analyze the attached file(s).',
   });
 
-  const turnInput =
+  const contents =
     history.length > 0
       ? [
           ...history.slice(-12).map((h) => ({
-            type: h.role === 'user' ? ('user_input' as const) : ('model_output' as const),
-            content: [{ type: 'text' as const, text: h.text }],
+            role: h.role === 'user' ? 'user' : 'model',
+            parts: [{ text: h.text }],
           })),
-          { type: 'user_input' as const, content: currentParts },
+          { role: 'user', parts: currentParts },
         ]
-      : currentParts.length === 1 && currentParts[0].type === 'text'
-      ? currentParts[0].text
-      : currentParts;
+      : [{ role: 'user', parts: currentParts }];
 
   const models = [MODEL_PRIMARY, MODEL_FAST_FALLBACK];
   let lastErr: unknown = null;
@@ -545,50 +517,49 @@ export async function streamChatDirect(options: {
     if (signal.aborted) return;
     try {
       const ai = getBrowserAiClient(apiKey, { timeoutMs: 60000 });
-      const stream = await ai.interactions.create({
+      const responseStream = await ai.models.generateContentStream({
         model,
-        input: turnInput,
-        system_instruction: systemInstruction,
-        stream: true,
-        store: false,
-        ...(enableSearch ? { tools: [{ type: 'google_search' }] } : {}),
-      } as Parameters<typeof ai.interactions.create>[0]);
+        contents,
+        config: {
+          systemInstruction,
+          ...(enableSearch ? { tools: [{ googleSearch: {} }] } : {}),
+        },
+      });
 
       let emittedText = false;
       let totalOutputChars = 0;
       const sourceMap = new Map<string, GroundingSource>();
+      const searchQueries = new Set<string>();
 
-      for await (const rawEvent of stream as unknown as AsyncIterable<Record<string, unknown>>) {
+      for await (const chunk of responseStream) {
         if (signal.aborted) return;
-        const eventType = String(rawEvent.event_type || '');
-        if (eventType === 'step.delta') {
-          const delta = rawEvent.delta as {
-            type?: string;
-            text?: string;
-            content?: { type?: string; text?: string };
-            annotations?: Array<{ type?: string; url?: string; title?: string }>;
-          } | undefined;
-          if (delta?.type === 'text' && delta.text) {
-            emittedText = true;
-            totalOutputChars += delta.text.length;
-            callbacks.onAnswer?.(delta.text);
-          } else if (delta?.type === 'thought' && delta.content?.type === 'text' && delta.content.text) {
-            callbacks.onThought?.(delta.content.text);
-          } else if (delta?.type === 'thought_summary' && delta.content?.type === 'text' && delta.content.text) {
-            callbacks.onThought?.(delta.content.text);
+        const textChunk = chunk.text ?? '';
+        if (textChunk) {
+          emittedText = true;
+          totalOutputChars += textChunk.length;
+          callbacks.onAnswer?.(textChunk);
+        }
+
+        const grounding = chunk.candidates?.[0]?.groundingMetadata;
+        if (grounding) {
+          if (Array.isArray(grounding.webSearchQueries)) {
+            for (const q of grounding.webSearchQueries) {
+              if (typeof q === 'string' && q.trim()) searchQueries.add(q.trim());
+            }
           }
-          if (Array.isArray(delta?.annotations)) {
-            for (const ann of delta.annotations) {
-              if (ann.type === 'url_citation' && ann.url && !sourceMap.has(ann.url)) {
-                sourceMap.set(ann.url, { uri: ann.url, title: ann.title || ann.url });
+          if (Array.isArray(grounding.groundingChunks)) {
+            for (const gc of grounding.groundingChunks) {
+              const uri = gc.web?.uri;
+              if (uri && !sourceMap.has(uri)) {
+                sourceMap.set(uri, { uri, title: gc.web?.title || uri });
               }
             }
           }
         }
       }
 
-      if (sourceMap.size > 0) {
-        callbacks.onGrounding?.(Array.from(sourceMap.values()), []);
+      if (sourceMap.size > 0 || searchQueries.size > 0) {
+        callbacks.onGrounding?.(Array.from(sourceMap.values()), Array.from(searchQueries));
       }
 
       if (emittedText) {
@@ -604,11 +575,14 @@ export async function streamChatDirect(options: {
       if (signal.aborted) return;
       lastErr = err;
       const msg = extractReadableError(err).toLowerCase();
-      if (
-        msg.includes('api_key_invalid') ||
-        msg.includes('api key not valid') ||
-        msg.includes('permission_denied')
-      ) {
+      // Only fall back to gemini-3.5-flash-lite if gemini-2.5-flash is unavailable/deprecated (404).
+      // Any other error (401/403/429/network) surfaces verbatim immediately.
+      const isModelUnavailable =
+        msg.includes('404') ||
+        msg.includes('not_found') ||
+        msg.includes('no longer available') ||
+        msg.includes('not found');
+      if (!isModelUnavailable) {
         break;
       }
     }
@@ -742,36 +716,37 @@ export async function runVoiceTurnDirect(options: {
   if (!replyText) {
     const ai = getBrowserAiClient(apiKey, { timeoutMs: 25000 });
     const historyTurns = (options.history ?? []).slice(-6).map((h) => ({
-      type: h.role === 'user' ? ('user_input' as const) : ('model_output' as const),
-      content: [{ type: 'text' as const, text: h.text }],
+      role: h.role === 'user' ? 'user' : 'model',
+      parts: [{ text: h.text }],
     }));
+    const contents = [
+      ...historyTurns,
+      { role: 'user', parts: [{ text: userText }] },
+    ];
+    const systemInstruction = buildSystemInstruction(true, 'short');
 
-    const interaction = await ai.interactions.create({
-      model: MODEL_PRIMARY,
-      input:
-        historyTurns.length > 0
-          ? [...historyTurns, { type: 'user_input' as const, content: [{ type: 'text' as const, text: userText }] }]
-          : userText,
-      system_instruction: buildSystemInstruction(true, 'short'),
-      store: false,
-    } as Parameters<typeof ai.interactions.create>[0]);
-
-    const typedVoice = interaction as unknown as {
-      output_text?: string;
-      steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
-    };
-    replyText = (typedVoice.output_text ?? '').trim();
-    if (!replyText && Array.isArray(typedVoice.steps)) {
-      for (const step of typedVoice.steps) {
-        if (step.type === 'model_output' && Array.isArray(step.content)) {
-          const found = step.content.find((c) => c.type === 'text' && typeof c.text === 'string');
-          if (found?.text) {
-            replyText = found.text.trim();
-            break;
-          }
-        }
+    let lastVoiceErr: unknown = null;
+    for (const model of [MODEL_PRIMARY, MODEL_FAST_FALLBACK]) {
+      try {
+        const res = await ai.models.generateContent({
+          model,
+          contents,
+          config: { systemInstruction },
+        });
+        replyText = (res.text ?? '').trim();
+        if (replyText) break;
+      } catch (err) {
+        lastVoiceErr = err;
+        const msg = extractReadableError(err).toLowerCase();
+        const isModelUnavailable =
+          msg.includes('404') ||
+          msg.includes('not_found') ||
+          msg.includes('no longer available') ||
+          msg.includes('not found');
+        if (!isModelUnavailable) throw err;
       }
     }
+    if (!replyText && lastVoiceErr) throw lastVoiceErr;
   }
 
   if (!replyText) {
