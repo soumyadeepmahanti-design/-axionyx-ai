@@ -18,7 +18,7 @@ const MODEL_VIDEO = 'gemini-omni-1.2-flash';
 
 export class MissingApiKeyError extends Error {
   constructor() {
-    super('Please enter your API key in Settings to use Axionyx AI.');
+    super('Axionyx AI is temporarily unavailable. Please try again later.');
     this.name = 'MissingApiKeyError';
   }
 }
@@ -101,19 +101,19 @@ export function formatFriendlyApiError(err: unknown): {
   ) {
     return {
       status: 400,
-      message: 'Invalid API key. Please check your key in Settings and try again.',
+      message: 'Axionyx AI is temporarily unavailable. Please try again later.',
     };
   }
   if (lower.includes('permission_denied') || lower.includes('403')) {
     return {
       status: 403,
-      message: 'Permission denied for this API key or model. Please verify your key in Settings.',
+      message: 'This feature is temporarily unavailable. Please try again later.',
     };
   }
   if (lower.includes('resource_exhausted') || lower.includes('quota') || lower.includes('429')) {
     return {
       status: 429,
-      message: 'Rate limit or quota reached for this API key. Please retry shortly or use a billing-enabled key.',
+      message: 'Axionyx AI is busy right now. Please retry in a moment.',
     };
   }
   if (lower.includes('not_found') || lower.includes('404')) {

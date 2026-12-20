@@ -12,7 +12,6 @@ import {
   Moon,
   Music,
   PanelLeft,
-  Settings,
   SquarePen,
   Sun,
   Trash2,
@@ -22,7 +21,6 @@ import { ChatMessageItem } from './components/ChatMessageItem';
 import { Composer } from './components/Composer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { VoiceModeOverlay } from './components/VoiceModeOverlay';
 
@@ -48,7 +46,6 @@ import type {
   Thread,
 } from './types';
 import {
-  loadApiKey,
   loadPreferences,
   loadTheme,
   loadThreads,
@@ -57,7 +54,6 @@ import {
   saveThreads,
 } from './utils/storage';
 import {
-  MissingApiKeyError,
   formatFriendlyApiError,
   streamChatDirect,
 } from './utils/geminiClient';
@@ -128,9 +124,6 @@ export default function App() {
   const [videoStudioOpen, setVideoStudioOpen] = useState<boolean>(false);
   const [threeStudioOpen, setThreeStudioOpen] = useState<boolean>(false);
   const [threeGameOpen, setThreeGameOpen] = useState<boolean>(false);
-  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
-  const [settingsReason, setSettingsReason] = useState<string | null>(null);
-  const [hasApiKey, setHasApiKey] = useState<boolean>(() => Boolean(loadApiKey()));
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const speechControllerRef = useRef<SpeechController | null>(null);
@@ -439,15 +432,6 @@ export default function App() {
         updateAssistant((m) => ({ ...m, error: lastClientError }));
       }
     } catch (err) {
-      if (err instanceof MissingApiKeyError) {
-        updateAssistant((m) => ({
-          ...m,
-          error: err.message,
-        }));
-        setSettingsReason('Enter your Gemini API key below to start chatting with Axionyx AI.');
-        setSettingsOpen(true);
-        return;
-      }
       if (err instanceof DOMException && err.name === 'AbortError') {
         setThreads((prev) =>
           prev.map((t) => {
@@ -633,10 +617,6 @@ export default function App() {
         onDeleteThread={handleDeleteThread}
         onClearAll={handleClearAll}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onOpenSettings={() => {
-          setSettingsReason(null);
-          setSettingsOpen(true);
-        }}
       />
 
       <div className="flex-1 min-w-0 flex flex-col h-full relative">
@@ -731,24 +711,6 @@ export default function App() {
                 <span className="hidden sm:inline">Clear Chat</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsReason(null);
-                setSettingsOpen(true);
-              }}
-              title={hasApiKey ? 'Settings (API key saved)' : 'Settings — enter API key'}
-              aria-label="Open Settings"
-              className="relative inline-flex items-center justify-center w-[34px] h-[34px] rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors shrink-0 cursor-pointer"
-            >
-              <Settings className="w-4 h-4" />
-              {!hasApiKey && (
-                <span
-                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-[#14171D]"
-                  aria-hidden="true"
-                />
-              )}
-            </button>
             <button
               type="button"
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
@@ -941,17 +903,6 @@ export default function App() {
           <ThreeGameArena onClose={() => setThreeGameOpen(false)} />
         )}
       </Suspense>
-
-      {settingsOpen && (
-        <SettingsModal
-          reason={settingsReason}
-          onClose={() => {
-            setSettingsOpen(false);
-            setSettingsReason(null);
-          }}
-          onApiKeyChange={(hasKey) => setHasApiKey(hasKey)}
-        />
-      )}
     </div>
   );
 }

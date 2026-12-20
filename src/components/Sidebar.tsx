@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   Moon,
   Search,
-  Settings,
   SquarePen,
   Sun,
   Trash2,
@@ -23,7 +22,6 @@ interface SidebarProps {
   onDeleteThread: (id: string) => void;
   onClearAll: () => void;
   onToggleTheme: () => void;
-  onOpenSettings: () => void;
 }
 
 function groupThreadsByDate(threads: Thread[]): Array<{ label: string; items: Thread[] }> {
@@ -85,7 +83,6 @@ export function Sidebar({
   onDeleteThread,
   onClearAll,
   onToggleTheme,
-  onOpenSettings,
 }: SidebarProps) {
   const [query, setQuery] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
@@ -259,14 +256,6 @@ export function Sidebar({
         {/* Footer Controls */}
         <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-1.5 shrink-0">
           <PWAInstallButton variant="sidebar" />
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[38px] rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800/70 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Settings className="w-4 h-4 text-slate-600 dark:text-slate-400" />
-            <span>Settings (API Key)</span>
-          </button>
           <button
             type="button"
             onClick={onToggleTheme}

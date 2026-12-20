@@ -98,34 +98,15 @@ export function saveTheme(theme: 'light' | 'dark'): void {
   }
 }
 
-export const API_KEY_STORAGE_KEY = 'axionyx_gemini_api_key';
-
 export function loadApiKey(): string {
   try {
-    return (localStorage.getItem(API_KEY_STORAGE_KEY) ?? '').trim();
+    const raw = (process.env.GEMINI_API_KEY ?? '').trim();
+    if (!raw || raw === 'undefined' || raw === 'MY_GEMINI_API_KEY') {
+      return '';
+    }
+    return raw;
   } catch {
     return '';
-  }
-}
-
-export function saveApiKey(apiKey: string): void {
-  try {
-    const cleaned = apiKey.trim();
-    if (cleaned) {
-      localStorage.setItem(API_KEY_STORAGE_KEY, cleaned);
-    } else {
-      localStorage.removeItem(API_KEY_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function clearApiKey(): void {
-  try {
-    localStorage.removeItem(API_KEY_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors
   }
 }
 
