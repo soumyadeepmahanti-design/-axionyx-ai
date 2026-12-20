@@ -8,6 +8,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatFriendlyApiError, generateMusicDirect } from '../utils/geminiClient';
 
 interface GeneratedTrack {
   id: string;
@@ -108,140 +109,39 @@ export function MusicStudioModal({ onClose }: MusicStudioModalProps) {
     setIsGenerating(true);
 
     try {
-      const resp = await fetch('/api/music/generate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
+      const result = await generateMusicDirect({
+        prompt: cleanPrompt,
+        mode,
+        ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
+        onProgress: (count) => {
+          setProgressText(
+            count > 0
+              ? `Synthesizing audio chunks (${count})...`
+              : 'Preparing arrangement...'
+          );
         },
-        body: JSON.stringify({
-          prompt: cleanPrompt,
-          mode,
-          stream: true,
-          ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
-        }),
       });
 
-      const contentType = resp.headers.get('content-type') || '';
-      if (!resp.ok && !contentType.includes('text/event-stream')) {
-        const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
-        setError(errJson.error || `Music generation failed (${resp.status}).`);
-        return;
-      }
-
-      if (contentType.includes('text/event-stream') && resp.body) {
-        const reader = resp.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let completed = false;
-
-        const handleEventLine = (rawLine: string) => {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) return;
-          const payload = line.slice(5).trim();
-          if (!payload) return;
-          try {
-            const ev = JSON.parse(payload) as {
-              type: string;
-              chunkCount?: number;
-              audioBase64?: string;
-              mimeType?: string;
-              lyrics?: string;
-              model?: string;
-              message?: string;
-            };
-            if (ev.type === 'progress') {
-              const count = ev.chunkCount ?? 0;
-              setProgressText(
-                count > 0
-                  ? `Synthesizing audio chunks (${count})...`
-                  : 'Preparing arrangement...'
-              );
-            } else if (ev.type === 'done' && ev.audioBase64) {
-              const mime = ev.mimeType || 'audio/wav';
-              const audioUrl = base64ToAudioBlobUrl(ev.audioBase64, mime);
-              objectUrlsRef.current.push(audioUrl);
-              const ext = extensionForAudioMime(mime);
-              setTracks((prev) => [
-                {
-                  id: crypto.randomUUID(),
-                  prompt: cleanPrompt,
-                  mode,
-                  model:
-                    ev.model ||
-                    (mode === 'pro' ? 'lyria-3-pro-preview' : 'lyria-3-clip-preview'),
-                  audioUrl,
-                  mimeType: mime,
-                  ext,
-                  lyrics: ev.lyrics ?? '',
-                  createdAt: Date.now(),
-                },
-                ...prev,
-              ]);
-              completed = true;
-            } else if (ev.type === 'error' && ev.message) {
-              setError(ev.message);
-              completed = true;
-            }
-          } catch {
-            // Skip malformed SSE line
-          }
-        };
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            buffer += decoder.decode();
-            for (const tail of buffer.split('\n')) handleEventLine(tail);
-            break;
-          }
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
-          for (const line of lines) handleEventLine(line);
-        }
-
-        if (!completed && !error) {
-          setError('Music stream ended before audio finished.');
-        }
-        return;
-      }
-
-      // JSON fallback
-      const data = (await resp.json()) as {
-        audioBase64?: string;
-        audioDataUrl?: string;
-        mimeType?: string;
-        lyrics?: string;
-        model?: string;
-        error?: string;
-      };
-      if (!data.audioBase64 && !data.audioDataUrl) {
-        setError(data.error || 'Music generation returned no audio output.');
-        return;
-      }
-      const mime = data.mimeType || 'audio/wav';
-      const audioUrl = data.audioBase64
-        ? base64ToAudioBlobUrl(data.audioBase64, mime)
-        : String(data.audioDataUrl);
-      if (audioUrl.startsWith('blob:')) objectUrlsRef.current.push(audioUrl);
+      const mime = result.mimeType || 'audio/wav';
+      const audioUrl = base64ToAudioBlobUrl(result.audioBase64, mime);
+      objectUrlsRef.current.push(audioUrl);
 
       setTracks((prev) => [
         {
           id: crypto.randomUUID(),
           prompt: cleanPrompt,
           mode,
-          model: data.model || (mode === 'pro' ? 'lyria-3-pro-preview' : 'lyria-3-clip-preview'),
+          model: result.model,
           audioUrl,
           mimeType: mime,
           ext: extensionForAudioMime(mime),
-          lyrics: data.lyrics ?? '',
+          lyrics: result.lyrics,
           createdAt: Date.now(),
         },
         ...prev,
       ]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Network error during music generation.');
+      setError(formatFriendlyApiError(err).message);
     } finally {
       setIsGenerating(false);
       setProgressText('');

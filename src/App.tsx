@@ -12,6 +12,7 @@ import {
   Moon,
   Music,
   PanelLeft,
+  Settings,
   SquarePen,
   Sun,
   Trash2,
@@ -21,6 +22,7 @@ import { ChatMessageItem } from './components/ChatMessageItem';
 import { Composer } from './components/Composer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { VoiceModeOverlay } from './components/VoiceModeOverlay';
 
@@ -43,12 +45,10 @@ import type {
   Attachment,
   ChatMessage,
   GeneratedImage,
-  GroundingSource,
   Thread,
-  ToolExecution,
-  UsageMetrics,
 } from './types';
 import {
+  loadApiKey,
   loadPreferences,
   loadTheme,
   loadThreads,
@@ -56,6 +56,11 @@ import {
   saveTheme,
   saveThreads,
 } from './utils/storage';
+import {
+  MissingApiKeyError,
+  formatFriendlyApiError,
+  streamChatDirect,
+} from './utils/geminiClient';
 import { downloadThreadAsMarkdown } from './utils/exportMarkdown';
 import { speakTextWithFallback, type SpeechController } from './utils/voice';
 
@@ -123,6 +128,9 @@ export default function App() {
   const [videoStudioOpen, setVideoStudioOpen] = useState<boolean>(false);
   const [threeStudioOpen, setThreeStudioOpen] = useState<boolean>(false);
   const [threeGameOpen, setThreeGameOpen] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [settingsReason, setSettingsReason] = useState<string | null>(null);
+  const [hasApiKey, setHasApiKey] = useState<boolean>(() => Boolean(loadApiKey()));
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const speechControllerRef = useRef<SpeechController | null>(null);
@@ -290,150 +298,65 @@ export default function App() {
 
         lastClientError = '';
         let shouldRetry = false;
-
-        const response = await fetch('/api/chat/stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            message: promptText,
-            history: historyForRequest,
-            enableSearch,
-            responseLength: prefs.responseLength,
-            attachments: attachments.map((a) => ({
-              name: a.name,
-              mimeType: a.mimeType,
-              dataBase64: a.dataBase64,
-              textContent: a.textContent,
-            })),
-          }),
-        });
-
-        if (!response.ok) {
-          let errorMsg = `Request failed (${response.status})`;
-          try {
-            const errJson = await response.json();
-            if (errJson?.error) errorMsg = String(errJson.error);
-          } catch {
-            // Use status fallback
-          }
-          const isTransientHttp =
-            response.status === 429 || response.status === 503 || response.status === 502;
-          if (isTransientHttp && clientAttempt < maxClientAttempts - 1) {
-            lastClientError = errorMsg;
-            continue;
-          }
-          updateAssistant((m) => ({ ...m, error: errorMsg }));
-          return;
-        }
-
-        const reader = response.body?.getReader();
-        if (!reader) {
-          updateAssistant((m) => ({ ...m, error: 'Streaming response body unavailable.' }));
-          return;
-        }
-
-        const decoder = new TextDecoder();
-        let buffer = '';
         let accumulatedAnswer = '';
         let emittedAnyImage = false;
         let spokeAlready = false;
         let streamErrorMsg = '';
         let streamErrorCode = 0;
 
-        const processLine = (rawLine: string) => {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) return;
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr) return;
-
-          try {
-            const event = JSON.parse(jsonStr) as {
-              type: string;
-              text?: string;
-              id?: string;
-              name?: string;
-              args?: Record<string, unknown>;
-              result?: Record<string, unknown>;
-              dataUrl?: string;
-              prompt?: string;
-              aspectRatio?: string;
-              webSearchQueries?: string[];
-              sources?: GroundingSource[];
-              usage?: UsageMetrics;
-              questions?: string[];
-              code?: number;
-              message?: string;
-            };
-
-            if (event.type === 'thought' && event.text) {
+        await streamChatDirect({
+          message: promptText,
+          history: historyForRequest,
+          attachments,
+          enableSearch,
+          responseLength: prefs.responseLength,
+          signal: controller.signal,
+          callbacks: {
+            onThought: (text) => {
               updateAssistant((m) => ({
                 ...m,
-                thoughts: (m.thoughts ?? '') + event.text,
+                thoughts: (m.thoughts ?? '') + text,
               }));
-            } else if (event.type === 'answer' && event.text) {
-              accumulatedAnswer += event.text;
+            },
+            onAnswer: (text) => {
+              accumulatedAnswer += text;
               updateAssistant((m) => ({
                 ...m,
-                content: m.content + event.text,
+                content: m.content + text,
               }));
-            } else if (event.type === 'image' && event.dataUrl) {
+            },
+            onImage: (dataUrl, imgPrompt, aspectRatio) => {
               emittedAnyImage = true;
               const newImage: GeneratedImage = {
                 id: crypto.randomUUID(),
-                dataUrl: event.dataUrl,
-                prompt: event.prompt ?? '',
-                aspectRatio: event.aspectRatio,
+                dataUrl,
+                prompt: imgPrompt,
+                aspectRatio,
               };
               updateAssistant((m) => ({
                 ...m,
                 images: [...(m.images ?? []), newImage],
               }));
-            } else if (event.type === 'tool_call' && event.name) {
-              const newTool: ToolExecution = {
-                id: event.id,
-                name: event.name,
-                args: event.args ?? {},
-                status: 'running',
-              };
+            },
+            onGrounding: (sources, queries) => {
               updateAssistant((m) => ({
                 ...m,
-                tools: [...(m.tools ?? []), newTool],
+                webSearchQueries: queries.length > 0 ? queries : m.webSearchQueries,
+                sources: sources.length > 0 ? sources : m.sources,
               }));
-            } else if (event.type === 'tool_result' && event.name) {
-              updateAssistant((m) => {
-                const existing = [...(m.tools ?? [])];
-                const idx = existing.findIndex(
-                  (t) =>
-                    (event.id && t.id === event.id) ||
-                    (t.name === event.name && t.status === 'running')
-                );
-                if (idx >= 0) {
-                  existing[idx] = {
-                    ...existing[idx],
-                    result: event.result,
-                    status: 'completed',
-                  };
-                }
-                return { ...m, tools: existing };
-              });
-            } else if (event.type === 'grounding') {
+            },
+            onDone: (usage) => {
               updateAssistant((m) => ({
                 ...m,
-                webSearchQueries: event.webSearchQueries ?? m.webSearchQueries,
-                sources: event.sources ?? m.sources,
-              }));
-            } else if (event.type === 'done' && event.usage) {
-              updateAssistant((m) => ({
-                ...m,
-                usage: event.usage,
+                usage,
               }));
               if (shouldSpeakReply && !spokeAlready && accumulatedAnswer.trim()) {
                 spokeAlready = true;
                 speakMessage(assistantMsgId, accumulatedAnswer.trim());
               }
-            } else if (event.type === 'followups' && Array.isArray(event.questions)) {
-              const cleanedQuestions = event.questions
+            },
+            onFollowUps: (questions) => {
+              const cleanedQuestions = questions
                 .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
                 .slice(0, 3);
               if (cleanedQuestions.length > 0) {
@@ -442,35 +365,15 @@ export default function App() {
                   followUps: cleanedQuestions,
                 }));
               }
-            } else if (event.type === 'error' && event.message) {
-              streamErrorMsg = event.message;
-              streamErrorCode = event.code ?? 500;
-            }
-          } catch {
-            // Skip malformed SSE line
-          }
-        };
+            },
+            onError: (code, message) => {
+              streamErrorCode = code;
+              streamErrorMsg = message;
+            },
+          },
+        });
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            buffer += decoder.decode();
-            if (buffer.trim()) {
-              for (const tail of buffer.split('\n')) {
-                processLine(tail);
-              }
-            }
-            break;
-          }
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
-
-          for (const rawLine of lines) {
-            processLine(rawLine);
-          }
-        }
+        if (controller.signal.aborted) break;
 
         const hasOutput = accumulatedAnswer.trim().length > 0 || emittedAnyImage;
         if (!hasOutput && streamErrorMsg) {
@@ -480,7 +383,6 @@ export default function App() {
             streamErrorCode === 503 ||
             streamErrorCode === 502 ||
             lowerErr.includes('429') ||
-            lowerErr.includes('quota') ||
             lowerErr.includes('rate limit') ||
             lowerErr.includes('busy') ||
             lowerErr.includes('high demand') ||
@@ -502,7 +404,7 @@ export default function App() {
           }
         } else if (!hasOutput) {
           if (clientAttempt < maxClientAttempts - 1) {
-            lastClientError = 'Stream closed before an answer was received. Please retry.';
+            lastClientError = 'No response received. Please retry.';
             shouldRetry = true;
             updateAssistant((m) => ({ ...m, tools: [], thoughts: '', error: undefined }));
           } else {
@@ -511,7 +413,7 @@ export default function App() {
               tools: (m.tools ?? []).map((t) =>
                 t.status === 'running' ? { ...t, status: 'completed' as const } : t
               ),
-              error: lastClientError || 'Stream closed before an answer was received. Please retry.',
+              error: lastClientError || 'No response received. Please retry.',
             }));
             return;
           }
@@ -537,6 +439,15 @@ export default function App() {
         updateAssistant((m) => ({ ...m, error: lastClientError }));
       }
     } catch (err) {
+      if (err instanceof MissingApiKeyError) {
+        updateAssistant((m) => ({
+          ...m,
+          error: err.message,
+        }));
+        setSettingsReason('Enter your Gemini API key below to start chatting with Axionyx AI.');
+        setSettingsOpen(true);
+        return;
+      }
       if (err instanceof DOMException && err.name === 'AbortError') {
         setThreads((prev) =>
           prev.map((t) => {
@@ -572,12 +483,13 @@ export default function App() {
         );
         return;
       }
+      const friendly = formatFriendlyApiError(err);
       updateAssistant((m) => ({
         ...m,
         tools: (m.tools ?? []).map((t) =>
           t.status === 'running' ? { ...t, status: 'completed' as const } : t
         ),
-        error: err instanceof Error ? err.message : 'Network error occurred.',
+        error: friendly.message,
       }));
     } finally {
       setStreamingThreadId(null);
@@ -721,6 +633,10 @@ export default function App() {
         onDeleteThread={handleDeleteThread}
         onClearAll={handleClearAll}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onOpenSettings={() => {
+          setSettingsReason(null);
+          setSettingsOpen(true);
+        }}
       />
 
       <div className="flex-1 min-w-0 flex flex-col h-full relative">
@@ -815,6 +731,24 @@ export default function App() {
                 <span className="hidden sm:inline">Clear Chat</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsReason(null);
+                setSettingsOpen(true);
+              }}
+              title={hasApiKey ? 'Settings (API key saved)' : 'Settings — enter API key'}
+              aria-label="Open Settings"
+              className="relative inline-flex items-center justify-center w-[34px] h-[34px] rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors shrink-0 cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+              {!hasApiKey && (
+                <span
+                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-[#14171D]"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
@@ -1007,6 +941,17 @@ export default function App() {
           <ThreeGameArena onClose={() => setThreeGameOpen(false)} />
         )}
       </Suspense>
+
+      {settingsOpen && (
+        <SettingsModal
+          reason={settingsReason}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsReason(null);
+          }}
+          onApiKeyChange={(hasKey) => setHasApiKey(hasKey)}
+        />
+      )}
     </div>
   );
 }

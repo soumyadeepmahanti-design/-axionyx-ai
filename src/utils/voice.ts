@@ -1,3 +1,9 @@
+import {
+  formatFriendlyApiError,
+  synthesizeSpeechDirect,
+  transcribeAudioDirect,
+} from './geminiClient';
+
 export function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -15,17 +21,11 @@ export async function transcribeAudioBlob(blob: Blob): Promise<string> {
   const audioBase64 = await blobToBase64(blob);
   const mimeType = (blob.type || 'audio/webm').split(';')[0];
 
-  const response = await fetch('/api/audio/transcribe', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ audioBase64, mimeType }),
-  });
-
-  const data = (await response.json()) as { text?: string; error?: string };
-  if (!response.ok) {
-    throw new Error(data.error || `Transcription failed (${response.status})`);
+  try {
+    return (await transcribeAudioDirect(audioBase64, mimeType)).trim();
+  } catch (err) {
+    throw new Error(formatFriendlyApiError(err).message);
   }
-  return (data.text || '').trim();
 }
 
 export function stripMarkdownForSpeech(markdown: string): string {
@@ -153,24 +153,9 @@ export function speakTextWithFallback(
 
   const speakChunkWithAiTts = async (chunk: string): Promise<boolean> => {
     if (cancelled) return false;
-    const controller = new AbortController();
-    activeAbort = controller;
-    const timer = window.setTimeout(() => controller.abort(), 8000);
     try {
-      const resp = await fetch('/api/audio/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({ text: chunk }),
-      });
-      window.clearTimeout(timer);
-      if (!resp.ok || cancelled) return false;
-      const data = (await resp.json()) as {
-        audioBase64?: string;
-        mimeType?: string;
-        fallback?: string;
-      };
-      if (!data.audioBase64 || cancelled) return false;
+      const data = await synthesizeSpeechDirect(chunk);
+      if (!data?.audioBase64 || cancelled) return false;
 
       const binary = atob(data.audioBase64);
       const bytes = new Uint8Array(binary.length);
@@ -207,10 +192,7 @@ export function speakTextWithFallback(
         });
       });
     } catch {
-      window.clearTimeout(timer);
       return false;
-    } finally {
-      if (activeAbort === controller) activeAbort = null;
     }
   };
 

@@ -10,6 +10,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { formatFriendlyApiError, generateVideoDirect } from '../utils/geminiClient';
 
 interface GeneratedVideo {
   id: string;
@@ -103,40 +104,23 @@ export function VideoStudioModal({ onClose }: VideoStudioModalProps) {
     setIsGenerating(true);
 
     try {
-      const resp = await fetch('/api/video/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: cleanPrompt,
-          aspectRatio,
-          duration,
-          resolution,
-          ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
-          ...(parentInteractionId ? { previousInteractionId: parentInteractionId } : {}),
-        }),
+      const data = await generateVideoDirect({
+        prompt: cleanPrompt,
+        aspectRatio,
+        duration,
+        resolution,
+        ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
+        ...(parentInteractionId ? { previousInteractionId: parentInteractionId } : {}),
       });
-
-      const data = (await resp.json().catch(() => ({}))) as {
-        videoBase64?: string;
-        videoProxyUrl?: string;
-        mimeType?: string;
-        interactionId?: string;
-        aspectRatio?: '16:9' | '9:16';
-        duration?: string;
-        resolution?: string;
-        model?: string;
-        error?: string;
-      };
-
-      if (!resp.ok || (!data.videoBase64 && !data.videoProxyUrl)) {
-        setError(data.error || `Video generation failed (${resp.status}).`);
-        return;
-      }
 
       const mime = data.mimeType || 'video/mp4';
       const videoUrl = data.videoBase64
         ? base64ToVideoBlobUrl(data.videoBase64, mime)
-        : String(data.videoProxyUrl);
+        : String(data.videoUri || '');
+      if (!videoUrl) {
+        setError('Video generation returned no playable output.');
+        return;
+      }
       if (videoUrl.startsWith('blob:')) {
         objectUrlsRef.current.push(videoUrl);
       }
@@ -150,14 +134,14 @@ export function VideoStudioModal({ onClose }: VideoStudioModalProps) {
           resolution: data.resolution || resolution,
           videoUrl,
           interactionId: data.interactionId,
-          model: (data.model || 'axionyx-video-1.2').replace(/gemini-|axiom-/i, 'axionyx-'),
+          model: data.model || 'axionyx-video-1.2',
           createdAt: Date.now(),
         },
         ...prev,
       ]);
       setParentInteractionId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Network error during video generation.');
+      setError(formatFriendlyApiError(err).message);
     } finally {
       setIsGenerating(false);
     }

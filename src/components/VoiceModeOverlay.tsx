@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, X } from 'lucide-react';
 import { pickMaleSpeechVoice, stripMarkdownForSpeech } from '../utils/voice';
+import { runVoiceTurnDirect } from '../utils/geminiClient';
 
 type VoicePhase = 'listening' | 'thinking' | 'speaking' | 'muted';
 
@@ -227,31 +228,13 @@ export function VoiceModeOverlay({ onClose }: VoiceModeOverlayProps) {
         });
 
         const cleanMime = (blob.type || 'audio/webm').split(';')[0];
-        const resp = await fetch('/api/voice/turn', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: abortController.signal,
-          body: JSON.stringify({
-            audioBase64,
-            mimeType: cleanMime,
-            history: historyRef.current.slice(-6),
-          }),
+        const data = await runVoiceTurnDirect({
+          audioBase64,
+          mimeType: cleanMime,
+          history: historyRef.current.slice(-6),
         });
 
         if (closedRef.current || isMuted()) return;
-
-        if (!resp.ok) {
-          startListeningRef.current();
-          return;
-        }
-
-        const data = (await resp.json()) as {
-          empty?: boolean;
-          userText?: string;
-          replyText?: string;
-          audioBase64?: string;
-          mimeType?: string;
-        };
 
         if (data.empty || !data.replyText) {
           startListeningRef.current();

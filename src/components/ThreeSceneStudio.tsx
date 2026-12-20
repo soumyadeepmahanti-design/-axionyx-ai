@@ -14,6 +14,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { generateCustom3DBlueprintDirect } from '../utils/blueprint3dClient';
 
 interface ThreeSceneStudioProps {
   onClose: () => void;
@@ -1489,14 +1490,9 @@ export function ThreeSceneStudio({ onClose }: ThreeSceneStudioProps) {
     setCustomError(null);
     setIsBuildingCustom(true);
     try {
-      const res = await fetch('/api/3d/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: query }),
-      });
-      const data = (await res.json()) as Blueprint3D & { error?: string };
-      if (!res.ok || !Array.isArray(data.parts) || data.parts.length === 0) {
-        throw new Error(data.error || 'Could not construct 3D model');
+      const data = await generateCustom3DBlueprintDirect(query);
+      if (!Array.isArray(data.parts) || data.parts.length === 0) {
+        throw new Error('Could not construct 3D model');
       }
       setCustomBlueprint(data);
       stateRef.current.customBlueprint = data;
