@@ -14,11 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - run: npm install --legacy-peer-deps
-      - run: npm run build -- --base=/AxioDeep-AI-/
+      - uses: oven-sh/setup-bun@v2
+      - run: rm -rf dev-dist dist
+      - run: bun install
+      - run: bun run build -- --base=/AxioDeep-AI-/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
@@ -32,4 +31,3 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
-        
