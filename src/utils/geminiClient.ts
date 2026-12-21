@@ -1,75 +1,9 @@
-import { GoogleGenAI, Modality } from '@google/genai';
 import type {
   Attachment,
   GroundingSource,
   ResponseLengthMode,
   UsageMetrics,
 } from '../types';
-import { loadApiKey } from './storage';
-
-const MODEL_PRIMARY = 'gemini-2.5-flash';
-const MODEL_FAST_FALLBACK = 'gemini-3.5-flash-lite';
-const MODEL_IMAGE = 'gemini-3.1-flash-lite-image';
-const MODEL_TRANSCRIBE = 'gemini-3.5-transcribe';
-const MODEL_TTS = 'gemini-3.8-flash-lite-tts';
-const MODEL_MUSIC_CLIP = 'lyria-3-clip-preview';
-const MODEL_MUSIC_PRO = 'lyria-3-pro-preview';
-const MODEL_VIDEO = 'gemini-omni-1.2-flash';
-
-export class MissingApiKeyError extends Error {
-  constructor() {
-    super(
-      'Missing GEMINI_API_KEY: process.env.GEMINI_API_KEY is empty or not injected in this build.'
-    );
-    this.name = 'MissingApiKeyError';
-  }
-}
-
-export function requireBrowserApiKey(): string {
-  const key = loadApiKey();
-  if (!key) throw new MissingApiKeyError();
-  return key;
-}
-
-export function getBrowserAiClient(
-  apiKey: string,
-  options: { apiVersion?: 'v1' | 'v1beta'; timeoutMs?: number } = {}
-): GoogleGenAI {
-  return new GoogleGenAI({
-    apiKey,
-    ...(options.apiVersion ? { apiVersion: options.apiVersion } : {}),
-    ...(options.timeoutMs ? { httpOptions: { timeout: options.timeoutMs } } : {}),
-  });
-}
-
-function uint8ArrayToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
-
-function base64ToUint8Array(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function concatUint8Arrays(chunks: Uint8Array[]): Uint8Array {
-  const totalLength = chunks.reduce((sum, c) => sum + c.length, 0);
-  const out = new Uint8Array(totalLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return out;
-}
 
 export function extractReadableError(err: unknown): string {
   if (err instanceof Error) {
@@ -85,29 +19,12 @@ export function extractReadableError(err: unknown): string {
   return String(err || 'Unexpected error');
 }
 
-function extractStatusCode(err: unknown, raw: string): number {
-  if (typeof err === 'object' && err !== null) {
-    const status = (err as { status?: unknown }).status;
-    if (typeof status === 'number' && Number.isFinite(status)) return status;
-  }
-  if (raw.includes('401') || /unauthenticated|api_key_invalid|invalid api key/i.test(raw)) return 401;
-  if (raw.includes('403') || /permission_denied/i.test(raw)) return 403;
-  if (raw.includes('404') || /not_found/i.test(raw)) return 404;
-  if (raw.includes('429') || /resource_exhausted|quota/i.test(raw)) return 429;
-  if (raw.includes('503')) return 503;
-  return 500;
-}
-
 export function formatFriendlyApiError(err: unknown): {
   status: number;
   message: string;
 } {
-  if (err instanceof MissingApiKeyError) {
-    return { status: 401, message: err.message };
-  }
   const raw = extractReadableError(err);
-  const status = extractStatusCode(err, raw);
-  return { status, message: raw || 'Unknown error from Google API.' };
+  return { status: 503, message: raw || 'Live generation is disabled.' };
 }
 
 function resolveResponseLengthMode(
@@ -407,10 +324,9 @@ export async function streamChatDirect(options: {
   signal: AbortSignal;
   callbacks: StreamChatCallbacks;
 }): Promise<void> {
-  const { message, history, attachments, enableSearch, responseLength, signal, callbacks } = options;
+  const { message, attachments, callbacks } = options;
   const startedAt = Date.now();
 
-  // Instant deterministic responses (work even before entering an API key!)
   if (attachments.length === 0) {
     const instant = tryDeterministicAnswer(message);
     if (instant) {
@@ -425,262 +341,19 @@ export async function streamChatDirect(options: {
     }
   }
 
-  const apiKey = requireBrowserApiKey();
-  const effectiveLength = resolveResponseLengthMode(message, responseLength);
-
-  // Image generation request
-  if (attachments.length === 0 && wantsImageGeneration(message)) {
-    try {
-      const ai = getBrowserAiClient(apiKey, { timeoutMs: 60000 });
-      const aspectRatio = /\b(9:16|portrait|vertical|reel|story)\b/i.test(message)
-        ? '9:16'
-        : /\b(1:1|square|logo|icon|avatar)\b/i.test(message)
-        ? '1:1'
-        : '16:9';
-      const interaction = await ai.interactions.create({
-        model: MODEL_IMAGE,
-        input: message,
-        response_format: { type: 'image', aspect_ratio: aspectRatio },
-        store: false,
-      } as Parameters<typeof ai.interactions.create>[0]);
-
-      const img = (interaction as unknown as {
-        output_image?: { data?: string; mime_type?: string };
-      }).output_image;
-
-      if (img?.data) {
-        const dataUrl = `data:${img.mime_type || 'image/png'};base64,${img.data}`;
-        callbacks.onImage?.(dataUrl, message, aspectRatio);
-        callbacks.onAnswer?.(
-          /[\u0980-\u09FF]/.test(message)
-            ? 'আপনার অনুরোধ অনুযায়ী ছবিটি তৈরি করা হয়েছে।'
-            : 'Here is the generated image.'
-        );
-        callbacks.onDone?.({
-          promptTokens: 0,
-          outputTokens: 0,
-          thoughtTokens: 0,
-          durationMs: Date.now() - startedAt,
-        });
-        return;
-      }
-    } catch (err) {
-      const formatted = formatFriendlyApiError(err);
-      callbacks.onError?.(formatted.status, formatted.message);
-      return;
-    }
-  }
-
-  const systemInstruction = buildSystemInstruction(false, effectiveLength);
-
-  type GenAiPart =
-    | { text: string }
-    | { inlineData: { mimeType: string; data: string } };
-
-  const currentParts: GenAiPart[] = [];
-  for (const att of attachments) {
-    if (att.textContent) {
-      currentParts.push({
-        text: `File "${att.name}":\n\`\`\`\n${att.textContent.slice(0, 60000)}\n\`\`\``,
-      });
-    } else if (
-      att.dataBase64 &&
-      (att.mimeType.startsWith('image/') || att.mimeType === 'application/pdf')
-    ) {
-      currentParts.push({
-        inlineData: {
-          mimeType: att.mimeType,
-          data: att.dataBase64,
-        },
-      });
-    }
-  }
-  currentParts.push({
-    text: message || 'Analyze the attached file(s).',
-  });
-
-  const contents =
-    history.length > 0
-      ? [
-          ...history.slice(-12).map((h) => ({
-            role: h.role === 'user' ? 'user' : 'model',
-            parts: [{ text: h.text }],
-          })),
-          { role: 'user', parts: currentParts },
-        ]
-      : [{ role: 'user', parts: currentParts }];
-
-  const models = [MODEL_PRIMARY, MODEL_FAST_FALLBACK];
-  let lastErr: unknown = null;
-
-  for (const model of models) {
-    if (signal.aborted) return;
-    try {
-      const ai = getBrowserAiClient(apiKey, { timeoutMs: 60000 });
-      const responseStream = await ai.models.generateContentStream({
-        model,
-        contents,
-        config: {
-          systemInstruction,
-          ...(enableSearch ? { tools: [{ googleSearch: {} }] } : {}),
-        },
-      });
-
-      let emittedText = false;
-      let totalOutputChars = 0;
-      const sourceMap = new Map<string, GroundingSource>();
-      const searchQueries = new Set<string>();
-
-      for await (const chunk of responseStream) {
-        if (signal.aborted) return;
-        const textChunk = chunk.text ?? '';
-        if (textChunk) {
-          emittedText = true;
-          totalOutputChars += textChunk.length;
-          callbacks.onAnswer?.(textChunk);
-        }
-
-        const grounding = chunk.candidates?.[0]?.groundingMetadata;
-        if (grounding) {
-          if (Array.isArray(grounding.webSearchQueries)) {
-            for (const q of grounding.webSearchQueries) {
-              if (typeof q === 'string' && q.trim()) searchQueries.add(q.trim());
-            }
-          }
-          if (Array.isArray(grounding.groundingChunks)) {
-            for (const gc of grounding.groundingChunks) {
-              const uri = gc.web?.uri;
-              if (uri && !sourceMap.has(uri)) {
-                sourceMap.set(uri, { uri, title: gc.web?.title || uri });
-              }
-            }
-          }
-        }
-      }
-
-      if (sourceMap.size > 0 || searchQueries.size > 0) {
-        callbacks.onGrounding?.(Array.from(sourceMap.values()), Array.from(searchQueries));
-      }
-
-      if (emittedText) {
-        callbacks.onDone?.({
-          promptTokens: 0,
-          outputTokens: Math.ceil(totalOutputChars / 4),
-          thoughtTokens: 0,
-          durationMs: Date.now() - startedAt,
-        });
-        return;
-      }
-    } catch (err) {
-      if (signal.aborted) return;
-      lastErr = err;
-      const msg = extractReadableError(err).toLowerCase();
-      // Only fall back to gemini-3.5-flash-lite if gemini-2.5-flash is unavailable/deprecated (404).
-      // Any other error (401/403/429/network) surfaces verbatim immediately.
-      const isModelUnavailable =
-        msg.includes('404') ||
-        msg.includes('not_found') ||
-        msg.includes('no longer available') ||
-        msg.includes('not found');
-      if (!isModelUnavailable) {
-        break;
-      }
-    }
-  }
-
-  const formatted = formatFriendlyApiError(lastErr ?? new Error('No response received.'));
-  callbacks.onError?.(formatted.status, formatted.message);
+  callbacks.onError?.(503, 'Live AI generation is disabled in this build.');
 }
 
 export async function transcribeAudioDirect(
-  audioBase64: string,
-  mimeType: string
+  _audioBase64: string,
+  _mimeType: string
 ): Promise<string> {
-  const apiKey = requireBrowserApiKey();
-  const cleanMime = mimeType.startsWith('audio/') ? mimeType.split(';')[0] : 'audio/webm';
-  const instruction =
-    'Transcribe this spoken audio accurately in its original language (Bengali or English). Output only the transcribed words.';
-
-  const ai = getBrowserAiClient(apiKey, { apiVersion: 'v1beta', timeoutMs: 20000 });
-  const interaction = await ai.interactions.create({
-    model: MODEL_TRANSCRIBE,
-    input: [
-      { type: 'audio', data: audioBase64, mime_type: cleanMime },
-      { type: 'text', text: instruction },
-    ],
-    store: false,
-  } as Parameters<typeof ai.interactions.create>[0]);
-
-  const typed = interaction as unknown as {
-    output_text?: string;
-    steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
-  };
-
-  let text = (typed.output_text ?? '').trim();
-  if (!text && Array.isArray(typed.steps)) {
-    for (const step of typed.steps) {
-      if (step.type === 'model_output' && Array.isArray(step.content)) {
-        const found = step.content.find((c) => c.type === 'text' && typeof c.text === 'string');
-        if (found?.text) {
-          text = found.text.trim();
-          break;
-        }
-      }
-    }
-  }
-  return text;
+  throw new Error('Audio transcription is disabled in this build.');
 }
 
 export async function synthesizeSpeechDirect(
-  rawText: string
+  _rawText: string
 ): Promise<{ audioBase64: string; mimeType: string } | null> {
-  const text = rawText.trim().slice(0, 1500);
-  const apiKey = loadApiKey();
-  if (!apiKey || !text) return null;
-
-  const isBengali = /[\u0980-\u09FF]/.test(text);
-  try {
-    const ai = getBrowserAiClient(apiKey, { apiVersion: 'v1beta', timeoutMs: 8000 });
-    const interaction = await ai.interactions.create({
-      model: MODEL_TTS,
-      input: [
-        {
-          type: 'text',
-          text,
-          annotations: [
-            {
-              type: 'speech_metadata',
-              style:
-                'Natural, warm young male boy voice speaking at a normal, comfortable human conversational pace, clearly and expressively',
-            },
-          ],
-        },
-      ],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [
-          {
-            language: isBengali ? 'bn-BD' : 'en-US',
-            voice: 'Puck',
-          },
-        ],
-      },
-      store: false,
-    } as Parameters<typeof ai.interactions.create>[0]);
-
-    const audioOut = (
-      interaction as unknown as { output_audio?: { data?: string; mime_type?: string } }
-    ).output_audio;
-
-    if (audioOut?.data) {
-      return {
-        audioBase64: audioOut.data,
-        mimeType: audioOut.mime_type || 'audio/wav',
-      };
-    }
-  } catch {
-    // Gracefully fall back to browser speechSynthesis
-  }
   return null;
 }
 
@@ -696,72 +369,23 @@ export async function runVoiceTurnDirect(options: {
   audioBase64?: string;
   mimeType?: string;
 }> {
-  const apiKey = requireBrowserApiKey();
-  let userText = (options.directText ?? '').trim();
-
-  if (!userText && options.audioBase64) {
-    userText = await transcribeAudioDirect(
-      options.audioBase64,
-      options.mimeType || 'audio/webm'
-    );
-  }
-
+  const userText = (options.directText ?? '').trim();
   if (!userText) {
     return { empty: true };
   }
 
   const instant = tryDeterministicAnswer(userText);
-  let replyText = instant ?? '';
-
-  if (!replyText) {
-    const ai = getBrowserAiClient(apiKey, { timeoutMs: 25000 });
-    const historyTurns = (options.history ?? []).slice(-6).map((h) => ({
-      role: h.role === 'user' ? 'user' : 'model',
-      parts: [{ text: h.text }],
-    }));
-    const contents = [
-      ...historyTurns,
-      { role: 'user', parts: [{ text: userText }] },
-    ];
-    const systemInstruction = buildSystemInstruction(true, 'short');
-
-    let lastVoiceErr: unknown = null;
-    for (const model of [MODEL_PRIMARY, MODEL_FAST_FALLBACK]) {
-      try {
-        const res = await ai.models.generateContent({
-          model,
-          contents,
-          config: { systemInstruction },
-        });
-        replyText = (res.text ?? '').trim();
-        if (replyText) break;
-      } catch (err) {
-        lastVoiceErr = err;
-        const msg = extractReadableError(err).toLowerCase();
-        const isModelUnavailable =
-          msg.includes('404') ||
-          msg.includes('not_found') ||
-          msg.includes('no longer available') ||
-          msg.includes('not found');
-        if (!isModelUnavailable) throw err;
-      }
-    }
-    if (!replyText && lastVoiceErr) throw lastVoiceErr;
+  if (!instant) {
+    throw new Error('Live AI voice responses are disabled in this build.');
   }
 
-  if (!replyText) {
-    return { empty: true };
-  }
-
-  const tts = await synthesizeSpeechDirect(replyText);
   return {
     userText,
-    replyText,
-    ...(tts ? { audioBase64: tts.audioBase64, mimeType: tts.mimeType } : {}),
+    replyText: instant,
   };
 }
 
-export async function generateMusicDirect(options: {
+export async function generateMusicDirect(_options: {
   prompt: string;
   mode: 'clip' | 'pro';
   imageBase64?: string;
@@ -773,69 +397,10 @@ export async function generateMusicDirect(options: {
   lyrics: string;
   model: string;
 }> {
-  const apiKey = requireBrowserApiKey();
-  const model = options.mode === 'pro' ? MODEL_MUSIC_PRO : MODEL_MUSIC_CLIP;
-  const ai = getBrowserAiClient(apiKey, { apiVersion: 'v1beta', timeoutMs: 120000 });
-
-  const contents = options.imageBase64
-    ? {
-        parts: [
-          { text: options.prompt },
-          {
-            inlineData: {
-              data: options.imageBase64,
-              mimeType: options.imageMimeType || 'image/jpeg',
-            },
-          },
-        ],
-      }
-    : options.prompt;
-
-  const responseStream = await ai.models.generateContentStream({
-    model,
-    contents,
-    config: {
-      responseModalities: [Modality.AUDIO],
-    },
-  });
-
-  const chunks: Uint8Array[] = [];
-  let lyrics = '';
-  let mimeType = 'audio/wav';
-  let chunkCount = 0;
-
-  for await (const chunk of responseStream) {
-    const parts = chunk.candidates?.[0]?.content?.parts;
-    if (!parts) continue;
-    for (const part of parts) {
-      if (part.inlineData?.data) {
-        if (chunks.length === 0 && part.inlineData.mimeType) {
-          mimeType = part.inlineData.mimeType;
-        }
-        chunks.push(base64ToUint8Array(part.inlineData.data));
-        chunkCount++;
-        options.onProgress?.(chunkCount, lyrics.trim());
-      }
-      if (part.text) {
-        lyrics += part.text;
-        options.onProgress?.(chunkCount, lyrics.trim());
-      }
-    }
-  }
-
-  if (chunks.length === 0) {
-    throw new Error('Music generation returned no audio output. Please try a different prompt.');
-  }
-
-  return {
-    audioBase64: uint8ArrayToBase64(concatUint8Arrays(chunks)),
-    mimeType,
-    lyrics: lyrics.trim(),
-    model,
-  };
+  throw new Error('Music generation is disabled in this build.');
 }
 
-export async function generateVideoDirect(options: {
+export async function generateVideoDirect(_options: {
   prompt: string;
   aspectRatio: '16:9' | '9:16';
   duration: string;
@@ -853,74 +418,5 @@ export async function generateVideoDirect(options: {
   resolution: string;
   model: string;
 }> {
-  const apiKey = requireBrowserApiKey();
-  const ai = getBrowserAiClient(apiKey, { apiVersion: 'v1beta', timeoutMs: 300000 });
-
-  const inputPayload = options.imageBase64
-    ? [
-        {
-          type: 'image' as const,
-          mime_type: options.imageMimeType || 'image/png',
-          data: options.imageBase64,
-        },
-        {
-          type: 'text' as const,
-          text: options.prompt,
-        },
-      ]
-    : options.prompt;
-
-  const interaction = await ai.interactions.create({
-    model: MODEL_VIDEO,
-    ...(options.previousInteractionId
-      ? { previous_interaction_id: options.previousInteractionId }
-      : {}),
-    input: inputPayload,
-    background: false,
-    store: true,
-    stream: false,
-    response_format: {
-      type: 'video',
-      aspect_ratio: options.aspectRatio,
-      duration: options.duration,
-      resolution: options.resolution,
-    },
-  } as Parameters<typeof ai.interactions.create>[0]);
-
-  const typed = interaction as unknown as {
-    id?: string;
-    output_video?: { data?: string; uri?: string; mime_type?: string };
-    steps?: Array<{
-      type?: string;
-      content?: Array<{ type?: string; data?: string; uri?: string; mime_type?: string }>;
-    }>;
-  };
-
-  let videoPart = typed.output_video;
-  if (!videoPart?.data && !videoPart?.uri && Array.isArray(typed.steps)) {
-    for (const step of typed.steps) {
-      if (step.type === 'model_output' && Array.isArray(step.content)) {
-        const found = step.content.find((c) => c.type === 'video' && (c.data || c.uri));
-        if (found) {
-          videoPart = found;
-          break;
-        }
-      }
-    }
-  }
-
-  if (!videoPart?.data && !videoPart?.uri) {
-    throw new Error('Video generation returned no video output. Please try adjusting your prompt.');
-  }
-
-  return {
-    videoBase64: videoPart.data || undefined,
-    videoUri: !videoPart.data && videoPart.uri ? videoPart.uri : undefined,
-    mimeType: videoPart.mime_type || 'video/mp4',
-    interactionId: typed.id,
-    aspectRatio: options.aspectRatio,
-    duration: options.duration,
-    resolution: options.resolution,
-    model: 'axionyx-video-1.2',
-  };
+  throw new Error('Video generation is disabled in this build.');
 }

@@ -1,4 +1,3 @@
-import { DEFAULT_GEMINI_API_KEY } from 'virtual:gemini-env';
 import type { ResponseLengthMode, Thread } from '../types';
 
 const THREADS_KEY = 'axiom_threads_v1';
@@ -97,23 +96,5 @@ export function saveTheme(theme: 'light' | 'dark'): void {
   } catch {
     // Ignore
   }
-}
-
-export function loadApiKey(): string {
-  const candidates: string[] = [];
-  if (typeof DEFAULT_GEMINI_API_KEY === 'string') {
-    candidates.push(DEFAULT_GEMINI_API_KEY.trim());
-  }
-  try {
-    candidates.push((process.env.GEMINI_API_KEY ?? '').trim());
-  } catch {
-    // Ignore when process is not defined in browser runtime
-  }
-  for (const raw of candidates) {
-    if (raw && raw !== 'undefined' && raw !== 'MY_GEMINI_API_KEY') {
-      return raw;
-    }
-  }
-  return '';
 }
 
