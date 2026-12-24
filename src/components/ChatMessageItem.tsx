@@ -193,14 +193,14 @@ export function ChatMessageItem({
               <div
                 className="inline-flex items-center gap-2.5 py-2 text-sm text-slate-500 dark:text-slate-400"
                 role="status"
-                aria-label="Axionyx AI is typing"
+                aria-label="AxioDeep AI is typing"
               >
                 <span className="inline-flex items-center gap-1" aria-hidden="true">
                   <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 animate-bounce [animation-delay:0ms]" />
                   <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 animate-bounce [animation-delay:150ms]" />
                   <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 animate-bounce [animation-delay:300ms]" />
                 </span>
-                <span className="text-[13px] font-medium">Axionyx AI is thinking...</span>
+                <span className="text-[13px] font-medium">AxioDeep AI is thinking...</span>
               </div>
             ) : null}
 
@@ -223,7 +223,7 @@ export function ChatMessageItem({
                       </span>
                       <a
                         href={img.dataUrl}
-                        download={`axionyx-${img.id.slice(0, 8)}.png`}
+                        download={`axiodeep-${img.id.slice(0, 8)}.png`}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 hover:opacity-90 font-medium whitespace-nowrap shrink-0 transition-opacity"
                       >
                         <Download className="w-3.5 h-3.5" />

@@ -153,7 +153,7 @@ export function MusicStudioModal({ onClose }: MusicStudioModalProps) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 sm:p-6"
       role="dialog"
       aria-modal="true"
-      aria-label="Axionyx AI Music Studio"
+      aria-label="AxioDeep AI Music Studio"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -166,7 +166,7 @@ export function MusicStudioModal({ onClose }: MusicStudioModalProps) {
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-base font-semibold text-slate-950 dark:text-white truncate">
-                Axionyx AI Music Studio
+                AxioDeep AI Music Studio
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 Compose 30s clips or full-length tracks from text or mood images
@@ -333,7 +333,7 @@ export function MusicStudioModal({ onClose }: MusicStudioModalProps) {
                     </div>
                     <a
                       href={track.audioUrl}
-                      download={`axionyx-track-${track.id.slice(0, 6)}.${track.ext}`}
+                      download={`axiodeep-track-${track.id.slice(0, 6)}.${track.ext}`}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-medium hover:opacity-90 shrink-0"
                     >
                       <Download className="w-3.5 h-3.5" />

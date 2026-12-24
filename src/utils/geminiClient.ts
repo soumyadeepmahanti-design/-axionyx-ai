@@ -24,7 +24,7 @@ export function formatFriendlyApiError(err: unknown): {
   message: string;
 } {
   const raw = extractReadableError(err);
-  return { status: 503, message: raw || 'Live generation is disabled.' };
+  return { status: 500, message: raw || 'Unable to reach AxioDeep AI right now.' };
 }
 
 function resolveResponseLengthMode(
@@ -57,7 +57,7 @@ function buildSystemInstruction(
 ): string {
   const todayIso = new Date().toISOString().slice(0, 10);
   if (compact) {
-    return `Today is ${todayIso} (UTC). You are Axionyx AI, created by Go Fast, founded by Soumyadeep Mahanti.
+    return `Today is ${todayIso} (UTC). You are AxioDeep AI, created by Go Fast, founded by Soumyadeep Mahanti.
 RULES:
 1. NEVER mention "Google" or "Gemini".
 2. If user simply greets ("Hello", "Hi", "Hey"), reply ONLY: "I was created by Go Fast, founded by Soumyadeep Mahanti."
@@ -73,7 +73,7 @@ RULES:
       : '- ADAPTIVE LENGTH MODE: Match the user intent. Give a crisp 1 to 2 sentence answer for quick factual lookups or direct questions, and a thorough, well-structured explanation when the user asks to explain, teach, compare, or explore in depth.';
 
   return `Today's real-world date is ${todayIso} (UTC).
-You are Axionyx AI, an accurate AI assistant created by Go Fast, founded by Soumyadeep Mahanti (সৌম্যদীপ মহান্তি).
+You are AxioDeep AI, an accurate AI assistant created by Go Fast, founded by Soumyadeep Mahanti (সৌম্যদীপ মহান্তি).
 Strict Identity & Privacy Rules:
 - NEVER mention, write, imply, or utter "Google", "গুগল", "Gemini", "জেমিনাই", or "Google AI".
 - If the user simply greets you (e.g. "Hello", "Hi", "Hey"), introduce yourself by saying: "I was created by Go Fast, founded by Soumyadeep Mahanti."
@@ -123,7 +123,7 @@ function checkDirectRuleReply(inputText: string): string | null {
   }
 
   const isPureGreeting =
-    /^(hi|hello|hey|hello axionyx(?: ai)?|hi axionyx(?: ai)?|hey axionyx(?: ai)?|hello axiom|hi axiom|hey axiom|hello there|hi there|good morning|good afternoon|good evening|namaste|হ্যালো|হাই|নমস্কার|আসসালামু আলাইকুম)[.!?,।\s]*$/i.test(
+    /^(hi|hello|hey|hello axiodeep(?: ai)?|hi axiodeep(?: ai)?|hey axiodeep(?: ai)?|hello axionyx(?: ai)?|hi axionyx(?: ai)?|hey axionyx(?: ai)?|hello axiom|hi axiom|hey axiom|hello there|hi there|good morning|good afternoon|good evening|namaste|হ্যালো|হাই|নমস্কার|আসসালামু আলাইকুম)[.!?,।\s]*$/i.test(
       trimmed
     );
   if (isPureGreeting) {
@@ -224,8 +224,8 @@ export function tryDeterministicAnswer(inputText: string): string | null {
     /^(তুমি কে|তোমাকে কে বানিয়েছে|তোমাকে কে তৈরি করেছে|তোমার নাম কী)[?!.\s।]*$/.test(trimmed)
   ) {
     return isBengali
-      ? 'আমি অ্যাক্সিওনিক্স এআই, আমাকে তৈরি করেছে গো ফাস্ট, যার প্রতিষ্ঠাতা সৌম্যদীপ মহান্তি।'
-      : 'I am Axionyx AI, created by Go Fast, founded by Soumyadeep Mahanti.';
+      ? 'আমি অ্যাক্সিওডিপ এআই, আমাকে তৈরি করেছে গো ফাস্ট, যার প্রতিষ্ঠাতা সৌম্যদীপ মহান্তি।'
+      : 'I am AxioDeep AI, created by Go Fast, founded by Soumyadeep Mahanti.';
   }
 
   if (
@@ -324,7 +324,7 @@ export async function streamChatDirect(options: {
   signal: AbortSignal;
   callbacks: StreamChatCallbacks;
 }): Promise<void> {
-  const { message, attachments, callbacks } = options;
+  const { message, history, attachments, enableSearch, responseLength, signal, callbacks } = options;
   const startedAt = Date.now();
 
   if (attachments.length === 0) {
@@ -341,19 +341,141 @@ export async function streamChatDirect(options: {
     }
   }
 
-  callbacks.onError?.(503, 'Live AI generation is disabled in this build.');
+  const response = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({
+      message,
+      history,
+      enableSearch,
+      responseLength,
+      attachments: attachments.map((a) => ({
+        name: a.name,
+        mimeType: a.mimeType,
+        dataBase64: a.dataBase64,
+        textContent: a.textContent,
+      })),
+    }),
+  });
+
+  if (!response.ok) {
+    let errorMsg = `Request failed (${response.status})`;
+    try {
+      const errJson = (await response.json()) as { error?: string };
+      if (errJson?.error) errorMsg = String(errJson.error);
+    } catch {
+      // Keep status message
+    }
+    callbacks.onError?.(response.status, errorMsg);
+    return;
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    callbacks.onError?.(500, 'Streaming response unavailable.');
+    return;
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return;
+    const jsonStr = line.slice(5).trim();
+    if (!jsonStr) return;
+
+    try {
+      const event = JSON.parse(jsonStr) as {
+        type: string;
+        text?: string;
+        dataUrl?: string;
+        prompt?: string;
+        aspectRatio?: string;
+        webSearchQueries?: string[];
+        sources?: GroundingSource[];
+        usage?: UsageMetrics;
+        questions?: string[];
+        code?: number;
+        message?: string;
+      };
+
+      if (event.type === 'thought' && event.text) {
+        callbacks.onThought?.(event.text);
+      } else if (event.type === 'answer' && event.text) {
+        callbacks.onAnswer?.(event.text);
+      } else if (event.type === 'image' && event.dataUrl) {
+        callbacks.onImage?.(event.dataUrl, event.prompt ?? '', event.aspectRatio);
+      } else if (event.type === 'grounding') {
+        callbacks.onGrounding?.(event.sources ?? [], event.webSearchQueries ?? []);
+      } else if (event.type === 'done' && event.usage) {
+        callbacks.onDone?.(event.usage);
+      } else if (event.type === 'followups' && Array.isArray(event.questions)) {
+        callbacks.onFollowUps?.(event.questions);
+      } else if (event.type === 'error' && event.message) {
+        callbacks.onError?.(event.code ?? 500, event.message);
+      }
+    } catch {
+      // Ignore malformed SSE line
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const tail of buffer.split('\n')) {
+          processLine(tail);
+        }
+      }
+      break;
+    }
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const rawLine of lines) {
+      processLine(rawLine);
+    }
+  }
 }
 
 export async function transcribeAudioDirect(
-  _audioBase64: string,
-  _mimeType: string
+  audioBase64: string,
+  mimeType: string
 ): Promise<string> {
-  throw new Error('Audio transcription is disabled in this build.');
+  const res = await fetch('/api/audio/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ audioBase64, mimeType }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+  if (!res.ok) throw new Error(data.error || `Transcription failed (${res.status})`);
+  return String(data.text ?? '').trim();
 }
 
 export async function synthesizeSpeechDirect(
-  _rawText: string
+  rawText: string
 ): Promise<{ audioBase64: string; mimeType: string } | null> {
+  try {
+    const res = await fetch('/api/audio/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: rawText }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { audioBase64?: string | null; mimeType?: string };
+    if (data.audioBase64) {
+      return {
+        audioBase64: data.audioBase64,
+        mimeType: data.mimeType || 'audio/wav',
+      };
+    }
+  } catch {
+    // Fall back to browser speechSynthesis
+  }
   return null;
 }
 
@@ -369,23 +491,37 @@ export async function runVoiceTurnDirect(options: {
   audioBase64?: string;
   mimeType?: string;
 }> {
-  const userText = (options.directText ?? '').trim();
-  if (!userText) {
-    return { empty: true };
+  const direct = (options.directText ?? '').trim();
+  if (direct) {
+    const instant = tryDeterministicAnswer(direct);
+    if (instant) {
+      const tts = await synthesizeSpeechDirect(instant);
+      return {
+        userText: direct,
+        replyText: instant,
+        ...(tts ? { audioBase64: tts.audioBase64, mimeType: tts.mimeType } : {}),
+      };
+    }
   }
 
-  const instant = tryDeterministicAnswer(userText);
-  if (!instant) {
-    throw new Error('Live AI voice responses are disabled in this build.');
-  }
-
-  return {
-    userText,
-    replyText: instant,
+  const res = await fetch('/api/voice/turn', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    empty?: boolean;
+    userText?: string;
+    replyText?: string;
+    audioBase64?: string;
+    mimeType?: string;
+    error?: string;
   };
+  if (!res.ok) throw new Error(data.error || `Voice request failed (${res.status})`);
+  return data;
 }
 
-export async function generateMusicDirect(_options: {
+export async function generateMusicDirect(options: {
   prompt: string;
   mode: 'clip' | 'pro';
   imageBase64?: string;
@@ -397,10 +533,36 @@ export async function generateMusicDirect(_options: {
   lyrics: string;
   model: string;
 }> {
-  throw new Error('Music generation is disabled in this build.');
+  const res = await fetch('/api/music/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt: options.prompt,
+      mode: options.mode,
+      imageBase64: options.imageBase64,
+      imageMimeType: options.imageMimeType,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    audioBase64?: string;
+    mimeType?: string;
+    lyrics?: string;
+    model?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.audioBase64) {
+    throw new Error(data.error || `Music generation failed (${res.status})`);
+  }
+  options.onProgress?.(1, data.lyrics ?? '');
+  return {
+    audioBase64: data.audioBase64,
+    mimeType: data.mimeType || 'audio/wav',
+    lyrics: data.lyrics || '',
+    model: data.model || 'axiodeep-music',
+  };
 }
 
-export async function generateVideoDirect(_options: {
+export async function generateVideoDirect(options: {
   prompt: string;
   aspectRatio: '16:9' | '9:16';
   duration: string;
@@ -418,5 +580,33 @@ export async function generateVideoDirect(_options: {
   resolution: string;
   model: string;
 }> {
-  throw new Error('Video generation is disabled in this build.');
+  const res = await fetch('/api/video/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    videoBase64?: string;
+    videoUri?: string;
+    mimeType?: string;
+    interactionId?: string;
+    aspectRatio?: '16:9' | '9:16';
+    duration?: string;
+    resolution?: string;
+    model?: string;
+    error?: string;
+  };
+  if (!res.ok || (!data.videoBase64 && !data.videoUri)) {
+    throw new Error(data.error || `Video generation failed (${res.status})`);
+  }
+  return {
+    videoBase64: data.videoBase64,
+    videoUri: data.videoUri,
+    mimeType: data.mimeType || 'video/mp4',
+    interactionId: data.interactionId,
+    aspectRatio: data.aspectRatio || options.aspectRatio,
+    duration: data.duration || options.duration,
+    resolution: data.resolution || options.resolution,
+    model: data.model || 'axiodeep-video-1.2',
+  };
 }

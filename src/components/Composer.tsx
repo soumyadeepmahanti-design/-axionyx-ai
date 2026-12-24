@@ -489,7 +489,7 @@ export function Composer({
                   {formatDuration(recordSeconds)}
                 </span>
                 <span className="text-sm text-slate-700 dark:text-slate-200 truncate">
-                  Listening... speak to Axionyx AI
+                  Listening... speak to AxioDeep AI
                 </span>
               </div>
 
@@ -535,8 +535,8 @@ export function Composer({
                 }}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
-                placeholder={isTranscribing ? 'Transcribing voice...' : 'Message or speak with Axionyx AI...'}
-                aria-label="Message Axionyx AI"
+                placeholder={isTranscribing ? 'Transcribing voice...' : 'Message or speak with AxioDeep AI...'}
+                aria-label="Message AxioDeep AI"
                 disabled={isTranscribing}
                 className="w-full resize-none bg-transparent px-5 pt-3.5 pb-2 text-[15px] leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none max-h-48 disabled:opacity-60"
               />

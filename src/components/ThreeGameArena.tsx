@@ -1573,7 +1573,7 @@ export function ThreeGameArena({ onClose }: ThreeGameArenaProps) {
                 onClick={onClose}
                 className="w-full py-2.5 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-slate-800 text-slate-200 text-sm font-medium cursor-pointer"
               >
-                Back to Axionyx AI Chat
+                Back to AxioDeep AI Chat
               </button>
             </div>
           </div>

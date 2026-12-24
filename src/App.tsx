@@ -634,7 +634,7 @@ export default function App() {
             <div className="flex items-center gap-2 min-w-0">
               <AxiomLogo size={24} />
               <h1 className="font-display text-[15px] font-semibold tracking-tight text-slate-950 dark:text-white whitespace-nowrap">
-                Axionyx AI
+                AxioDeep AI
               </h1>
             </div>
           </div>
@@ -747,7 +747,7 @@ export default function App() {
                 <div className="flex flex-col items-center text-center space-y-3">
                   <AxiomLogo size={52} className="shadow-sm" />
                   <h2 className="font-display text-2xl sm:text-[32px] font-semibold tracking-tight text-slate-950 dark:text-white text-balance">
-                    Welcome to Axionyx AI
+                    Welcome to AxioDeep AI
                   </h2>
                   <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md">
                     Ask anything, draft faster, explore ideas, or solve complex problems step by step.
@@ -789,7 +789,7 @@ export default function App() {
                 </div>
 
                 <p className="text-center text-xs text-slate-500 dark:text-slate-400 pt-1">
-                  Axionyx AI · Created by <span className="font-medium text-slate-700 dark:text-slate-300">Go Fast</span> · Founded by <span className="font-medium text-slate-700 dark:text-slate-300">Soumyadeep Mahanti</span>
+                  AxioDeep AI · Created by <span className="font-medium text-slate-700 dark:text-slate-300">Go Fast</span> · Founded by <span className="font-medium text-slate-700 dark:text-slate-300">Soumyadeep Mahanti</span>
                 </p>
               </div>
             </main>

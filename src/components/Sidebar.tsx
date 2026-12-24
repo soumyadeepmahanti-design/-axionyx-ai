@@ -127,7 +127,7 @@ export function Sidebar({
           >
             <AxiomLogo size={26} />
             <span className="font-display text-[15px] font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap">
-              Axionyx AI
+              AxioDeep AI
             </span>
           </button>
 

@@ -29,13 +29,13 @@ function formatDateSlug(ms: number): string {
 }
 
 export function buildExportFilename(thread: Thread): string {
-  const slug = (thread.title || 'axionyx-conversation')
+  const slug = (thread.title || 'axiodeep-conversation')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
 
-  const safeSlug = slug || 'axionyx-conversation';
+  const safeSlug = slug || 'axiodeep-conversation';
   const datePart = formatDateSlug(thread.updatedAt || Date.now());
   return `${safeSlug}-${datePart}.md`;
 }
@@ -48,7 +48,7 @@ function formatFileSize(bytes: number): string {
 
 function formatMessageSection(message: ChatMessage): string {
   const parts: string[] = [];
-  const speaker = message.role === 'user' ? 'User' : 'Axionyx AI';
+  const speaker = message.role === 'user' ? 'User' : 'AxioDeep AI';
   parts.push(`## ${speaker}`);
 
   const metaItems: string[] = [];
@@ -127,7 +127,7 @@ function formatMessageSection(message: ChatMessage): string {
 }
 
 export function exportThreadToMarkdown(thread: Thread): string {
-  const title = thread.title?.trim() || 'Axionyx AI Conversation';
+  const title = thread.title?.trim() || 'AxioDeep AI Conversation';
   const exportedAt = formatTimestamp(Date.now());
   const createdAt = formatTimestamp(thread.createdAt);
 
@@ -140,7 +140,7 @@ export function exportThreadToMarkdown(thread: Thread): string {
 
   const body = thread.messages.map(formatMessageSection).join('\n\n---\n\n');
 
-  return `${header}\n\n---\n\n${body}\n\n---\n\n*Exported from Axionyx AI*\n`;
+  return `${header}\n\n---\n\n${body}\n\n---\n\n*Exported from AxioDeep AI*\n`;
 }
 
 export function downloadThreadAsMarkdown(thread: Thread): void {

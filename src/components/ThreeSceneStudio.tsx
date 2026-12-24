@@ -1275,7 +1275,7 @@ export function ThreeSceneStudio({ onClose }: ThreeSceneStudioProps) {
       const url = renderer.domElement.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = url;
-      a.download = `axionyx-${stateRef.current.exhibit}-${stateRef.current.finish}.png`;
+      a.download = `axiodeep-${stateRef.current.exhibit}-${stateRef.current.finish}.png`;
       a.click();
     };
 
@@ -1561,8 +1561,8 @@ export function ThreeSceneStudio({ onClose }: ThreeSceneStudioProps) {
         <div className="pointer-events-auto max-w-[270px] rounded-xl border border-slate-700/80 bg-[#121824]/92 px-3.5 py-2 text-slate-100 shadow-lg">
           <div className="text-[11px] font-mono uppercase tracking-wider text-blue-400">
             {exhibit === 'custom' && customBlueprint?.category
-              ? `Axionyx AI 3D Lab · ${customBlueprint.category}`
-              : 'Axionyx AI 3D Lab · Student & CAD'}
+              ? `AxioDeep AI 3D Lab · ${customBlueprint.category}`
+              : 'AxioDeep AI 3D Lab · Student & CAD'}
           </div>
           <div className="text-sm font-semibold text-white">
             {exhibit === 'custom' && customBlueprint

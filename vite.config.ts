@@ -23,8 +23,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: './',
-          name: 'Axionyx AI',
-          short_name: 'Axionyx',
+          name: 'AxioDeep AI',
+          short_name: 'AxioDeep',
           description:
             'An AI problem-solving workspace engineered for deep logical reasoning, deterministic tool verification, and real-time web grounding.',
           theme_color: '#0F172A',
@@ -57,7 +57,12 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
+            {
+              urlPattern: /^\/api\/.*/i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

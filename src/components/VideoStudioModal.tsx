@@ -134,7 +134,7 @@ export function VideoStudioModal({ onClose }: VideoStudioModalProps) {
           resolution: data.resolution || resolution,
           videoUrl,
           interactionId: data.interactionId,
-          model: data.model || 'axionyx-video-1.2',
+          model: data.model || 'axiodeep-video-1.2',
           createdAt: Date.now(),
         },
         ...prev,
@@ -152,7 +152,7 @@ export function VideoStudioModal({ onClose }: VideoStudioModalProps) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 sm:p-6"
       role="dialog"
       aria-modal="true"
-      aria-label="Axionyx AI Video Studio"
+      aria-label="AxioDeep AI Video Studio"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -165,7 +165,7 @@ export function VideoStudioModal({ onClose }: VideoStudioModalProps) {
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-base font-semibold text-slate-950 dark:text-white truncate">
-                Axionyx AI Video Studio
+                AxioDeep AI Video Studio
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 Generate, animate, edit, or extend HD video clips in 16:9 or 9:16
@@ -380,7 +380,7 @@ export function VideoStudioModal({ onClose }: VideoStudioModalProps) {
                       )}
                       <a
                         href={vid.videoUrl}
-                        download={`axionyx-video-${vid.id.slice(0, 6)}.mp4`}
+                        download={`axiodeep-video-${vid.id.slice(0, 6)}.mp4`}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-medium hover:opacity-90"
                       >
                         <Download className="w-3.5 h-3.5" />

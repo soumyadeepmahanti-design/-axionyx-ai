@@ -500,7 +500,7 @@ export function VoiceModeOverlay({ onClose }: VoiceModeOverlayProps) {
   const ariaLabelMap: Record<VoicePhase, string> = {
     listening: 'Listening to your voice. Tap to finish speaking.',
     thinking: 'Processing voice response.',
-    speaking: 'Axionyx AI is speaking. Tap to interrupt and speak.',
+    speaking: 'AxioDeep AI is speaking. Tap to interrupt and speak.',
     muted: 'Microphone paused. Tap to resume listening.',
   };
 

@@ -34,7 +34,7 @@ export function PWAInstallButton({
         <button
           type="button"
           onClick={handleClick}
-          aria-label="Install Axionyx AI app"
+          aria-label="Install AxioDeep AI app"
           className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-lg border border-blue-200 dark:border-blue-800/80 bg-blue-600 hover:bg-blue-700 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
@@ -47,7 +47,7 @@ export function PWAInstallButton({
           className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[38px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
         >
           <Download className="w-4 h-4 shrink-0" />
-          <span>Install Axionyx AI app</span>
+          <span>Install AxioDeep AI app</span>
         </button>
       )}
 
@@ -62,7 +62,7 @@ export function PWAInstallButton({
           >
             <div className="flex items-center justify-between gap-3">
               <h3 className="font-display text-base font-semibold text-slate-950 dark:text-white">
-                Install Axionyx AI on iPhone / iPad
+                Install AxioDeep AI on iPhone / iPad
               </h3>
               <button
                 type="button"
